@@ -1,0 +1,26 @@
+# mpscring_helgrind.supp — helgrind's "Possible data race" on the ring's slots is a false positive, and why (22 Nov 2026).
+#
+# The ring is Vyukov's bounded MPSC queue (app/mpscring.c, its header comment): each slot carries its own sequence, an
+# _Atomic uint64_t. A producer acquire-loads the claimed slot's sequence, writes the slot's payload with a plain store, then
+# release-stores the next sequence; the consumer acquire-loads that sequence, reads the payload with a plain load, and
+# release-stores the slot's next-cycle sequence for the producer that wraps onto it. Every payload write therefore
+# happens-before the read of it, and every read happens-before the next write of the same slot, by the C11 acquire/release
+# pairs on slot->sequence. Helgrind builds its happens-before graph from pthread primitives and its own client requests only;
+# it does not model C11 atomics, so it sees the plain payload accesses of two threads with nothing between them and reports
+# them (the night server's smoke, 15 Nov: "Possible data race during write of size 8 ... by thread #1: mpsc_ring_push <-
+# kyr_core_txn_queue_submit", five times, at the box's boot). ThreadSanitizer, which does model C11 atomics, runs the ring's own
+# concurrent suites clean (utils/build_tsan_tests.sh, the night's tsan stage: MPSCring 15 Nov, passed).
+#
+# Only the ring's own payload accesses are suppressed, by their frame: a race anywhere else, a caller's included, is reported.
+# Read by the night kit's memcheck suite (kyr/stress: build.suppressions(), every repository's tests/valgrind/*.supp) and by a
+# helgrind run of this repository (valgrind --tool=helgrind --suppressions=tests/valgrind/mpscring_helgrind.supp ...).
+{
+   mpscring-vyukov-slot-write-ordered-by-sequence-release
+   Helgrind:Race
+   fun:mpsc_ring_push
+}
+{
+   mpscring-vyukov-slot-read-ordered-by-sequence-acquire
+   Helgrind:Race
+   fun:mpsc_ring_pop
+}
