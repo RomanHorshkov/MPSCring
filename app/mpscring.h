@@ -1,4 +1,3 @@
-/* Project: https://github.com/RomanHorshkov */
 /**
  * @file mpscring.h
  * @brief Bounded, mutex-free multi-producer / single-consumer ring buffer API.
@@ -75,20 +74,43 @@
  *   for it to own) — the caller's storage outlives or is freed by whoever allocated it.
  *   This is the intended path for anything wanting static/startup-time-only allocation
  *   with no allocation surprises later in the process's life.
+ *
+ * @author  Roman Horshkov <https://github.com/RomanHorshkov>
+ * @date    july 2026
  */
 #ifndef MPSC_RING_H
 #define MPSC_RING_H
 
+/*****************************************************************************************************************************************
+ * INCLUDES
+ *****************************************************************************************************************************************
+ */
+
 #include <stddef.h>
 #include <stdint.h>
 
+/*****************************************************************************************************************************************
+ * PUBLIC DEFINES
+ *****************************************************************************************************************************************
+ */
+
 /** Smallest capacity supported by the per-slot sequence-state algorithm. */
 #define MPSC_RING_MIN_CAPACITY UINT64_C(2)
+
+/*****************************************************************************************************************************************
+ * PUBLIC TYPES
+ *****************************************************************************************************************************************
+ */
 
 /**
  * @brief Opaque ring buffer handle.
  */
 typedef struct mpsc_ring mpsc_ring_t;
+
+/*****************************************************************************************************************************************
+ * PUBLIC FUNCTION DECLARATIONS
+ *****************************************************************************************************************************************
+ */
 
 /**
  * @brief Bytes of storage `mpsc_ring_init_into` needs for a ring of the given capacity.

@@ -1,6 +1,6 @@
-/* Project: https://github.com/RomanHorshkov */
-/*
- * Bounded lock-free MPSC ring buffer implementation (Vyukov bounded-queue algorithm).
+/**
+ * @file mpscring.c
+ * @brief Bounded lock-free MPSC ring buffer implementation (Vyukov bounded-queue algorithm).
  *
  * Implementation notes:
  * - Many producers, exactly one consumer.
@@ -19,6 +19,14 @@
  *   Consumer: acquire-load the slot's sequence, plain read data (already synchronized-with
  *   the producer's release), then release-store the slot's next-cycle sequence so a future
  *   producer's acquire-load happens-after this read.
+ *
+ * @author  Roman Horshkov <https://github.com/RomanHorshkov>
+ * @date    july 2026
+ */
+
+/*****************************************************************************************************************************************
+ * INCLUDES
+ *****************************************************************************************************************************************
  */
 
 #include "mpscring.h"
@@ -30,86 +38,14 @@
 #include <stdlib.h>    /* malloc, calloc, free */
 #include <string.h>    /* memset */
 
-#if defined(MPSC_REQUIRE_ALWAYS_LOCK_FREE)
-#    if defined(__clang__) || defined(__GNUC__)
-#        if UINT64_MAX == ULONG_MAX
-#            if ATOMIC_LONG_LOCK_FREE != 2
-#                error "MPSCring requires always-lock-free unsigned long atomics"
-#            endif
-#        elif UINT64_MAX == ULLONG_MAX
-#            if ATOMIC_LLONG_LOCK_FREE != 2
-#                error "MPSCring requires always-lock-free unsigned long long atomics"
-#            endif
-#        else
-#            error "MPSCring does not recognize the uint64_t base type on this target"
-#        endif
-#    else
-#        error "MPSC_REQUIRE_ALWAYS_LOCK_FREE requires GCC or Clang"
-#    endif
-#endif
-
-/* Test builds replace the two allocation calls through this deliberately private seam
- * (mirrors SPSCring's pattern exactly). Production builds call the C library directly and
- * export no additional symbols. */
 #ifdef MPSC_RING_TESTING
 #    include "mpscring_test_hooks.h"
-
-static mpsc_ring_test_aligned_alloc_fn mpsc_ring_aligned_allocator          = NULL; /* unused: init_into never mallocs */
-static mpsc_ring_test_calloc_fn        mpsc_ring_calloc_allocator           = NULL; /* set below */
-static mpsc_ring_test_free_fn          mpsc_ring_free_allocator             = free;
-static int                             mpsc_ring_enqueue_lock_free_override = -1;
-static int                             mpsc_ring_slot_lock_free_override    = -1;
-static mpsc_ring_test_push_hook_fn     mpsc_ring_push_hook                  = NULL;
-static mpsc_ring_test_claim_hook_fn    mpsc_ring_claim_hook                 = NULL;
-
-void mpsc_ring_test_set_allocators(mpsc_ring_test_aligned_alloc_fn aligned_allocator, mpsc_ring_test_calloc_fn calloc_allocator,
-                                   mpsc_ring_test_free_fn free_allocator)
-{
-    mpsc_ring_aligned_allocator = aligned_allocator;
-    mpsc_ring_calloc_allocator  = calloc_allocator;
-    mpsc_ring_free_allocator    = free_allocator;
-}
-
-void mpsc_ring_test_reset_allocators(void)
-{
-    mpsc_ring_aligned_allocator          = NULL;
-    mpsc_ring_calloc_allocator           = NULL;
-    mpsc_ring_free_allocator             = free;
-    mpsc_ring_enqueue_lock_free_override = -1;
-    mpsc_ring_slot_lock_free_override    = -1;
-    mpsc_ring_push_hook                  = NULL;
-    mpsc_ring_claim_hook                 = NULL;
-}
-
-void mpsc_ring_test_set_lock_free_overrides(int enqueue_pos_is_lock_free, int slot_sequence_is_lock_free)
-{
-    mpsc_ring_enqueue_lock_free_override = enqueue_pos_is_lock_free;
-    mpsc_ring_slot_lock_free_override    = slot_sequence_is_lock_free;
-}
-
-void mpsc_ring_test_set_push_hook(mpsc_ring_test_push_hook_fn hook)
-{
-    mpsc_ring_push_hook = hook;
-}
-
-void mpsc_ring_test_set_claim_hook(mpsc_ring_test_claim_hook_fn hook)
-{
-    mpsc_ring_claim_hook = hook;
-}
-
-static void* mpsc_ring_allocate_owned(size_t size)
-{
-    return mpsc_ring_calloc_allocator ? mpsc_ring_calloc_allocator(1u, size) : calloc(1u, size);
-}
-
-static void mpsc_ring_release_owned(void* ptr)
-{
-    mpsc_ring_free_allocator(ptr);
-}
-#else
-#    define mpsc_ring_allocate_owned(size) calloc(1u, (size))
-#    define mpsc_ring_release_owned(ptr)   free((ptr))
 #endif
+
+/*****************************************************************************************************************************************
+ * PRIVATE DEFINES
+ *****************************************************************************************************************************************
+ */
 
 #ifndef MPSC_CACHELINE
 #    define MPSC_CACHELINE 64u /* typical L1 line; only affects layout, not correctness */
@@ -129,6 +65,11 @@ static void mpsc_ring_release_owned(void* ptr)
  * claim.
  */
 #define MPSC_SEQ_IS_NEGATIVE(diff) ((diff) > (UINT64_MAX / 2u))
+
+/*****************************************************************************************************************************************
+ * PRIVATE TYPES
+ *****************************************************************************************************************************************
+ */
 
 /** @brief One ring element: a sequence counter (the Vyukov state machine) plus the payload. */
 typedef struct mpsc_slot
@@ -162,35 +103,39 @@ struct mpsc_ring
     _Alignas(MPSC_CACHELINE) uint64_t dequeue_pos;
 };
 
-_Static_assert(offsetof(struct mpsc_ring, dequeue_pos) - offsetof(struct mpsc_ring, enqueue_pos) >= MPSC_CACHELINE,
-               "mpsc_ring enqueue_pos and dequeue_pos must be on separate cache lines");
+/*****************************************************************************************************************************************
+ * PRIVATE VARIABLES
+ *****************************************************************************************************************************************
+ */
 
-static uint64_t _align_up(uint64_t value, uint64_t alignment)
-{
-    return (value + (alignment - 1u)) & ~(alignment - 1u);
-}
-
-static int _enqueue_pos_is_lock_free(const struct mpsc_ring* ring)
-{
+/* Test builds replace the two allocation calls through this deliberately private seam
+ * (mirrors SPSCring's pattern exactly). Production builds call the C library directly and
+ * export no additional symbols. */
 #ifdef MPSC_RING_TESTING
-    if(mpsc_ring_enqueue_lock_free_override >= 0)
-    {
-        return mpsc_ring_enqueue_lock_free_override != 0;
-    }
+static mpsc_ring_test_aligned_alloc_fn g_mpsc_ring_aligned_allocator          = NULL; /* unused: init_into never mallocs */
+static mpsc_ring_test_calloc_fn        g_mpsc_ring_calloc_allocator           = NULL; /* set below */
+static mpsc_ring_test_free_fn          g_mpsc_ring_free_allocator             = free;
+static int                             g_mpsc_ring_enqueue_lock_free_override = -1;
+static int                             g_mpsc_ring_slot_lock_free_override    = -1;
+static mpsc_ring_test_push_hook_fn     g_mpsc_ring_push_hook                  = NULL;
+static mpsc_ring_test_claim_hook_fn    g_mpsc_ring_claim_hook                 = NULL;
 #endif
-    return atomic_is_lock_free(&ring->enqueue_pos) != 0;
-}
 
-static int _slot_sequence_is_lock_free(const mpsc_slot_t* slot)
-{
-#ifdef MPSC_RING_TESTING
-    if(mpsc_ring_slot_lock_free_override >= 0)
-    {
-        return mpsc_ring_slot_lock_free_override != 0;
-    }
-#endif
-    return atomic_is_lock_free(&slot->sequence) != 0;
-}
+/*****************************************************************************************************************************************
+ * PRIVATE FUNCTION PROTOTYPES
+ *****************************************************************************************************************************************
+ */
+
+static void*    _allocate_owned(size_t size);
+static void     _release_owned(void* ptr);
+static uint64_t _align_up(uint64_t value, uint64_t alignment);
+static int      _enqueue_pos_is_lock_free(const struct mpsc_ring* ring);
+static int      _slot_sequence_is_lock_free(const mpsc_slot_t* slot);
+
+/*****************************************************************************************************************************************
+ * PUBLIC FUNCTION DEFINITIONS
+ *****************************************************************************************************************************************
+ */
 
 size_t mpsc_ring_storage_size(uint64_t capacity)
 {
@@ -277,7 +222,7 @@ mpsc_ring_t* mpsc_ring_init(uint64_t capacity)
         return NULL;
     }
 
-    void* storage = mpsc_ring_allocate_owned(needed);
+    void* storage = _allocate_owned(needed);
     if(!storage)
     {
         return NULL;
@@ -286,7 +231,7 @@ mpsc_ring_t* mpsc_ring_init(uint64_t capacity)
     mpsc_ring_t* ring = mpsc_ring_init_into(storage, needed, capacity);
     if(!ring)
     {
-        mpsc_ring_release_owned(storage);
+        _release_owned(storage);
         return NULL;
     }
     ring->owns_storage = 1;
@@ -306,10 +251,10 @@ int mpsc_ring_push(mpsc_ring_t* ring, void* item)
 #ifdef MPSC_RING_TESTING
     /* Single-shot: read-then-clear before calling, so a hook body that runs another push()
      * on a DIFFERENT ring (or none at all) can never recurse into this same call. */
-    if(mpsc_ring_push_hook)
+    if(g_mpsc_ring_push_hook)
     {
-        mpsc_ring_test_push_hook_fn hook = mpsc_ring_push_hook;
-        mpsc_ring_push_hook              = NULL;
+        mpsc_ring_test_push_hook_fn hook = g_mpsc_ring_push_hook;
+        g_mpsc_ring_push_hook            = NULL;
         hook();
     }
 #endif
@@ -346,9 +291,9 @@ int mpsc_ring_push(mpsc_ring_t* ring, void* item)
 
 #ifdef MPSC_RING_TESTING
     /* The window that keeps this algorithm from being formally lock-free: `pos` is claimed, its slot not yet published. */
-    if(mpsc_ring_claim_hook)
+    if(g_mpsc_ring_claim_hook)
     {
-        mpsc_ring_claim_hook(pos, item);
+        g_mpsc_ring_claim_hook(pos, item);
     }
 #endif
 
@@ -356,20 +301,6 @@ int mpsc_ring_push(mpsc_ring_t* ring, void* item)
     atomic_store_explicit(&slot->sequence, pos + 1u, memory_order_release);
     return 0;
 }
-
-#ifdef MPSC_RING_TESTING
-void mpsc_ring_test_steal_enqueue_pos(mpsc_ring_t* ring)
-{
-    if(ring == NULL)
-    {
-        return;
-    }
-    /* A raw position bump — deliberately NOT a full push(): see this function's doc comment
-     * in mpscring_test_hooks.h for why a real competing producer can only be simulated by
-     * moving the position and nothing else. The position stolen here is never published. */
-    atomic_fetch_add_explicit(&ring->enqueue_pos, 1u, memory_order_relaxed);
-}
-#endif
 
 int mpsc_ring_pop(mpsc_ring_t* ring, void** out_item)
 {
@@ -430,7 +361,133 @@ void mpsc_ring_destroy(mpsc_ring_t** ring)
     }
     if((*ring)->owns_storage)
     {
-        mpsc_ring_release_owned((*ring)->storage_base);
+        _release_owned((*ring)->storage_base);
     }
     *ring = NULL;
 }
+
+/* The test builds' seams (mpscring_test_hooks.h): never in a shipped library. */
+#ifdef MPSC_RING_TESTING
+void mpsc_ring_test_set_allocators(mpsc_ring_test_aligned_alloc_fn aligned_allocator, mpsc_ring_test_calloc_fn calloc_allocator,
+                                   mpsc_ring_test_free_fn free_allocator)
+{
+    g_mpsc_ring_aligned_allocator = aligned_allocator;
+    g_mpsc_ring_calloc_allocator  = calloc_allocator;
+    g_mpsc_ring_free_allocator    = free_allocator;
+}
+
+void mpsc_ring_test_reset_allocators(void)
+{
+    g_mpsc_ring_aligned_allocator          = NULL;
+    g_mpsc_ring_calloc_allocator           = NULL;
+    g_mpsc_ring_free_allocator             = free;
+    g_mpsc_ring_enqueue_lock_free_override = -1;
+    g_mpsc_ring_slot_lock_free_override    = -1;
+    g_mpsc_ring_push_hook                  = NULL;
+    g_mpsc_ring_claim_hook                 = NULL;
+}
+
+void mpsc_ring_test_set_lock_free_overrides(int enqueue_pos_is_lock_free, int slot_sequence_is_lock_free)
+{
+    g_mpsc_ring_enqueue_lock_free_override = enqueue_pos_is_lock_free;
+    g_mpsc_ring_slot_lock_free_override    = slot_sequence_is_lock_free;
+}
+
+void mpsc_ring_test_set_push_hook(mpsc_ring_test_push_hook_fn hook)
+{
+    g_mpsc_ring_push_hook = hook;
+}
+
+void mpsc_ring_test_set_claim_hook(mpsc_ring_test_claim_hook_fn hook)
+{
+    g_mpsc_ring_claim_hook = hook;
+}
+
+void mpsc_ring_test_steal_enqueue_pos(mpsc_ring_t* ring)
+{
+    if(ring == NULL)
+    {
+        return;
+    }
+    /* A raw position bump — deliberately NOT a full push(): see this function's doc comment
+     * in mpscring_test_hooks.h for why a real competing producer can only be simulated by
+     * moving the position and nothing else. The position stolen here is never published. */
+    atomic_fetch_add_explicit(&ring->enqueue_pos, 1u, memory_order_relaxed);
+}
+#endif
+
+/*****************************************************************************************************************************************
+ * PRIVATE FUNCTION DEFINITIONS
+ *****************************************************************************************************************************************
+ */
+
+static void* _allocate_owned(size_t size)
+{
+#ifdef MPSC_RING_TESTING
+    return g_mpsc_ring_calloc_allocator ? g_mpsc_ring_calloc_allocator(1u, size) : calloc(1u, size);
+#else
+    return calloc(1u, size);
+#endif
+}
+
+static void _release_owned(void* ptr)
+{
+#ifdef MPSC_RING_TESTING
+    g_mpsc_ring_free_allocator(ptr);
+#else
+    free(ptr);
+#endif
+}
+
+static uint64_t _align_up(uint64_t value, uint64_t alignment)
+{
+    return (value + (alignment - 1u)) & ~(alignment - 1u);
+}
+
+static int _enqueue_pos_is_lock_free(const struct mpsc_ring* ring)
+{
+#ifdef MPSC_RING_TESTING
+    if(g_mpsc_ring_enqueue_lock_free_override >= 0)
+    {
+        return g_mpsc_ring_enqueue_lock_free_override != 0;
+    }
+#endif
+    return atomic_is_lock_free(&ring->enqueue_pos) != 0;
+}
+
+static int _slot_sequence_is_lock_free(const mpsc_slot_t* slot)
+{
+#ifdef MPSC_RING_TESTING
+    if(g_mpsc_ring_slot_lock_free_override >= 0)
+    {
+        return g_mpsc_ring_slot_lock_free_override != 0;
+    }
+#endif
+    return atomic_is_lock_free(&slot->sequence) != 0;
+}
+
+/*****************************************************************************************************************************************
+ * SANITY CHECKS
+ *****************************************************************************************************************************************
+ */
+
+#if defined(MPSC_REQUIRE_ALWAYS_LOCK_FREE)
+#    if defined(__clang__) || defined(__GNUC__)
+#        if UINT64_MAX == ULONG_MAX
+#            if ATOMIC_LONG_LOCK_FREE != 2
+#                error "MPSCring requires always-lock-free unsigned long atomics"
+#            endif
+#        elif UINT64_MAX == ULLONG_MAX
+#            if ATOMIC_LLONG_LOCK_FREE != 2
+#                error "MPSCring requires always-lock-free unsigned long long atomics"
+#            endif
+#        else
+#            error "MPSCring does not recognize the uint64_t base type on this target"
+#        endif
+#    else
+#        error "MPSC_REQUIRE_ALWAYS_LOCK_FREE requires GCC or Clang"
+#    endif
+#endif
+
+_Static_assert(offsetof(struct mpsc_ring, dequeue_pos) - offsetof(struct mpsc_ring, enqueue_pos) >= MPSC_CACHELINE,
+               "mpsc_ring enqueue_pos and dequeue_pos must be on separate cache lines");
