@@ -124,19 +124,21 @@ check on GCC/Clang.
 
 Four workflows, a connected graph rather than independent races on every push:
 
-- **Quality** (`.github/workflows/quality.yml`, cicd's `c-quality.yml@v2.3.1`, kind lib) — `build` fans
+- **Quality** (`.github/workflows/quality.yml`, cicd's `c-quality.yml@v2.3.3`, kind lib) — `build` fans
   out to strict GCC/Clang compilation, release UTs plus the 100% atomic-counter coverage gate,
   threaded integration, stress, ASan/UBSan/LSan and TSan, each after `build` alone; every one,
   with the dependency-law, ABI and format gates, must pass before package installation and smoke
   testing. Also reusable by releases.
-- **Security** (`.github/workflows/security.yml`) — CodeQL + GCC's `-fanalyzer`, on push/PR
-  plus a weekly schedule.
-- **Release** (`.github/workflows/release.yml`, cicd's `c-release.yml@v2.3.1`) — requires Quality to
-  pass, validates the pushed tag matches `VERSION`, builds the hardened package twice on two
-  runners, compares every hash, and uploads to the GitHub Release (no build-provenance
-  attestation: `attest` stays off). The current version (1.0.11) is built twice to one hash in
-  kyr-build's noble build root, published as a GitHub release (the debs, one `.buildinfo` per deb,
-  `SHA256SUMS`) before its signed tag is pushed, and pinned by sha256 in its consumers' `deps.txt`.
+- **Security** (`.github/workflows/security.yml`) — CodeQL + GCC's `-fanalyzer`, on release
+  tags plus a weekly schedule (Monday 06:00 UTC) and by hand.
+- **Release** (`.github/workflows/release.yml`, cicd's `c-release.yml@v2.3.3`) — on a tag, requires
+  Quality to pass, then verifies the release the train published before it tagged: the tag equals
+  `v<VERSION>`, every asset but `SHA256SUMS` and the `.buildinfo` files is in `SHA256SUMS` at its
+  hash; it waits up to about 30 minutes for the publication, fails when it is missing, and builds
+  and publishes nothing. The train builds each version twice to one hash in kyr-build's noble build
+  root, makes a draft release (the debs, one `.buildinfo` per deb, `SHA256SUMS`), pushes the signed
+  tag, then publishes the draft; the consumers pin each deb by sha256 in their `deps.txt`. Run by
+  hand, the workflow builds twice on two runners and compares every hash, publishing nothing.
 - **Coverage badge** (`.github/workflows/coverage-badge.yml`) — after a successful Quality run on
   master, commits the badge refreshed from its coverage summary.
 
