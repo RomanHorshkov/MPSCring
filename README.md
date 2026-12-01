@@ -134,9 +134,9 @@ Four workflows, a connected graph rather than independent races on every push:
 - **Release** (`.github/workflows/release.yml`, cicd's `c-release.yml@v2.3.1`) — requires Quality to
   pass, validates the pushed tag matches `VERSION`, builds the hardened package twice on two
   runners, compares every hash, and uploads to the GitHub Release (no build-provenance
-  attestation: `attest` stays off). No GitHub release is published for the current version
-  (1.0.10): it is built twice to one hash in kyr-build's noble build root, tagged, and pinned by
-  sha256 in its consumers' `deps.txt`.
+  attestation: `attest` stays off). The current version (1.0.11) is built twice to one hash in
+  kyr-build's noble build root, published as a GitHub release (the debs, one `.buildinfo` per deb,
+  `SHA256SUMS`) before its signed tag is pushed, and pinned by sha256 in its consumers' `deps.txt`.
 - **Coverage badge** (`.github/workflows/coverage-badge.yml`) — after a successful Quality run on
   master, commits the badge refreshed from its coverage summary.
 
@@ -160,4 +160,4 @@ Build from a clean clone: `./utils/deps.sh sysroot && eval "$(./utils/deps.sh en
 
 ABI: `abi/layout.txt` is the committed public ABI of `app/mpscring.h` (layouts, enumerator values, callbacks, function signatures, numeric constants), checked by kyr-build's gate through `utils/check_abi.sh` (pipeline stages `abi` and `abi-exports`): a changed line needs a raised major, a new public name a raised minor, and `libmpscring.so` exports exactly the declared functions as `<name>@@MPSCRING_<major>` (`utils/mpscring.map`); `utils/mpscring_project.sh` says what is public. Debs through kyr-build's `lib/deb.sh` (`X-Kyr-Tier`, byte-reproducible). Diagram: `docs/diagrams/abi_exports.puml`.
 
-History: 1.0.10 builds under kyr-build 3.1.1, zero warnings under the whole set in every profile, the tests included (library unchanged); 1.0.9 names kyr_core's write queue as the header's example consumer and runs the legacy-names check.
+History: 1.0.11 takes the base CODE (CODE-1, checked by kyr-build 3.2.0's `kyr_code_style.sh` in the pipeline's stage `code-style`, mode gate): both files' cards name their author and date, the sections carry their banners, the test seams' variables are named `g_`, the allocation seam is two private functions; the release object is byte-identical, the API and ABI unchanged; 1.0.10 builds under kyr-build 3.1.1, zero warnings under the whole set in every profile, the tests included (library unchanged); 1.0.9 names kyr_core's write queue as the header's example consumer and runs the legacy-names check.
