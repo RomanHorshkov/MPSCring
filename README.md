@@ -6,6 +6,8 @@
 ![Coverage](.github/badges/coverage.svg)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+Built on: CODE CODE-1 (C coding rules), checked by ./utils/kyr_code_style.sh
+
 Multi-Producer Single-Consumer (MPSC) ring buffer implemented in C11 with mutex-free
 semantics for many producer threads and exactly one consumer thread. NOT formally lock-free
 (see "Implementation choices" below) — a fast, CAS-based, mutex-free design, but Vyukov's own
@@ -115,7 +117,7 @@ check on GCC/Clang.
   stress test (results under `tests/results/stress/`); `utils/run_pipeline.sh` runs deps and
   tiers, template, ABI, every profile, release UTs, atomic-counter coverage, ITs, sanitizers,
   stress, TSan in every run (`GCC_BUILD_ENABLE_TSAN=1` in the project file), packaging, the smoke test against the built debs and the
-  legacy-names, pragmas, tables and warnings gates of the pinned kyr-build (3.1.1: every profile under the whole warning set
+  legacy-names, pragmas, tables, code-style (`code_style.cfg`) and warnings gates of the pinned kyr-build (3.2.0: every profile under the whole warning set
   and `-Werror`, the tests included).
 
 ## Continuous integration
