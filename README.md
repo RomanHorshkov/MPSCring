@@ -116,7 +116,7 @@ check on GCC/Clang.
   that the source builds; `utils/build_stress.sh` + `utils/run_stress.sh` build and run the
   stress test (results under `tests/results/stress/`); `utils/run_pipeline.sh` runs deps and
   tiers, template, ABI, every profile, release UTs, atomic-counter coverage, ITs, sanitizers,
-  stress, TSan in every run (`GCC_BUILD_ENABLE_TSAN=1` in the project file), packaging, the smoke test against the built debs and the
+  stress, TSan in every run (`GCC_BUILD_ENABLE_TSAN=1` in the project file), packaging, the smoke test against the built debs, the reproducible stage (`utils/check_reproducible.sh`: a fresh clone of the commit builds the same debs) and the
   legacy-names, pragmas, tables, code-style (`code_style.cfg`) and warnings gates of the pinned kyr-build (3.2.0: every profile under the whole warning set
   and `-Werror`, the tests included).
 
